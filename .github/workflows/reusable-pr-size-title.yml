@@ -2,8 +2,8 @@
 #   * label-size        — computes a size/* label from the PR's changed-line count
 #                         (excluding lockfiles/snapshots) and applies it.
 #   * validate-pr-title — validates the PR title follows conventional-commit rules.
-# Both run on pull_request_target (fork PRs get label/status write access; neither job
-# checks out or executes untrusted PR code — they only read PR metadata via the API).
+# Both run on pull_request and only read PR metadata via the API. Fork PRs get a
+# read-only token there, so label-size skips on forks; validate-pr-title needs only read.
 # The two jobs are independent and run in parallel; each carries its own least-privilege
 # permissions. No inputs or config: title rules are identical across consumers and size is
 # computed from the diff. GITHUB_TOKEN is inherited via the caller's `secrets: inherit`.
@@ -14,7 +14,7 @@
 name: Reusable - PR Size Title
 
 # caller-on:
-#   pull_request_target:
+#   pull_request:
 #     branches:
 #     - main
 #     - feat/**
@@ -41,6 +41,7 @@ permissions:
 
 jobs:
   label-size:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ inputs.runner == 'codebuild' && format('codebuild-agentcore-e2e-{0}-{1}', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     permissions:
       pull-requests: write
@@ -137,12 +138,10 @@ jobs:
 
   validate-pr-title:
     runs-on: ${{ inputs.runner == 'codebuild' && format('codebuild-agentcore-e2e-{0}-{1}', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
-    # Only run for pull_request / pull_request_target events inherited from the
-    # caller. The semantic-PR action requires PR event context to read the title.
-    if: ${{ github.event_name == 'pull_request_target' || github.event_name == 'pull_request' }}
+    # The semantic-PR action requires PR event context to read the title.
+    if: ${{ github.event_name == 'pull_request' }}
     permissions:
       pull-requests: read
-      statuses: write
     steps:
       - uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
         env:
