@@ -4,18 +4,16 @@
 # Used by the repos that run pr-labeler (see coverage matrix).
 #
 # Security notes:
-#   * pull_request_target safety: this workflow does NOT check out or execute any
-#     PR-author-controlled code from the head ref. `actions/checkout` (used only to
-#     read the repo's own trusted `.github/labeler.yml`) checks out the BASE ref by
-#     default under pull_request_target, never the untrusted head. The labeler step
-#     only adds labels based on changed file paths — it runs no PR code.
+#   * Runs on pull_request. Fork PRs get a read-only token there and can't add labels,
+#     so the job skips on forks. The labeler step only adds labels based on changed
+#     file paths — it runs no PR code.
 #   * Least-privilege permissions: contents:read + pull-requests:write only.
 #   * repo-token uses the inherited ${{ secrets.GITHUB_TOKEN }} (caller `secrets: inherit`).
 
 name: Reusable - PR Labeler
 
 # caller-on:
-#   pull_request_target:
+#   pull_request:
 #     types:
 #     - opened
 #     - synchronize
@@ -37,14 +35,13 @@ permissions:
 jobs:
   label:
     name: Auto-label PR
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ inputs.runner == 'codebuild' && format('codebuild-agentcore-e2e-{0}-{1}', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: write
     steps:
-      # Check out the BASE repo (trusted) so we can read the labeler config and
-      # let actions/labeler resolve it from the workspace. Under
-      # pull_request_target this checks out the base ref, NOT the untrusted PR head.
+      # Check out the repo so actions/labeler can resolve its config from the workspace.
       - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 

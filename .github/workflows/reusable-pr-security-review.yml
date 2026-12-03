@@ -1,5 +1,5 @@
 # Reusable workflow: pr-security-review — runs the Claude Security Review on a PR.
-# Uses pull_request_target (to access secrets on fork PRs), an OIDC role for Bedrock,
+# Runs on pull_request (same-repo PRs only: forks get no secrets), an OIDC role for Bedrock,
 # and a GitHub App token. Used by the repos that run Claude Security Review (see
 # coverage matrix).
 #
@@ -10,7 +10,7 @@
 # Caller requirement: the manual smoke-test path reads inputs.pr_number,
 # inherited from the caller's own workflow_dispatch, so a caller wanting smoke tests
 # MUST declare a `pr_number` input under its `on.workflow_dispatch.inputs`. The
-# pull_request_target path needs only `on:` + `uses:` + `secrets: inherit`.
+# pull_request path needs only `on:` + `uses:` + `secrets: inherit`.
 #
 # Secrets (via Secrets Manager):
 #   BEDROCK_SECURITY_REVIEW_ROLE_ARN - OIDC role for Bedrock access
@@ -18,7 +18,7 @@
 name: Reusable - PR Security Review
 
 # caller-on:
-#   pull_request_target:
+#   pull_request:
 #     types:
 #     - opened
 #     - reopened
@@ -69,13 +69,14 @@ jobs:
   authorize:
     runs-on: ${{ inputs.runner == 'codebuild' && format('codebuild-agentcore-e2e-{0}-{1}', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     # A reusable workflow can't filter the trigger's branches, so gate here too:
-    #  - pull_request_target reviews only caller-approved base branches.
+    #  - pull_request reviews only same-repo PRs into caller-approved base branches.
     #  - On 'labeled' events, only proceed when the label is exactly 'safe-to-review'.
     #    Other labels (e.g. size/m) are filtered out so we don't spawn API calls.
     if: |
       github.event_name == 'workflow_dispatch' ||
       (
-        github.event_name == 'pull_request_target' &&
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
         contains(fromJSON(inputs.allowed_base_branches), github.event.pull_request.base.ref) &&
         (github.event.action != 'labeled' || github.event.label.name == 'safe-to-review')
       )
@@ -85,7 +86,7 @@ jobs:
       # Subject is the labeler on `labeled` events, else the PR author (whose code is reviewed).
       - name: Resolve subject
         id: subject
-        if: github.event_name == 'pull_request_target'
+        if: github.event_name == 'pull_request'
         env:
           EVENT_ACTION: ${{ github.event.action }}
           SENDER_LOGIN: ${{ github.event.sender.login }}
@@ -99,7 +100,7 @@ jobs:
       # Authorized = member of the org team OR a write/admin collaborator (team tier first).
       - name: Check authorization
         id: auth
-        if: github.event_name == 'pull_request_target'
+        if: github.event_name == 'pull_request'
         uses: aws/agentcore-devx-devtools/.github/actions/check-collaborator@e68d09b0c33dfb7a798448d50e6b48beedf00a3b
         with:
           subject: ${{ steps.subject.outputs.login }}
@@ -146,7 +147,7 @@ jobs:
                   'workflow_dispatch smoke test requires a PR number, but none was provided. ' +
                   'Ensure the caller workflow declares a `pr_number` input under its ' +
                   '`on.workflow_dispatch.inputs` so it is inherited here as ' +
-                  'inputs.pr_number. The pull_request_target path is unaffected.'
+                  'inputs.pr_number. The pull_request path is unaffected.'
                 );
                 return;
               }
@@ -201,8 +202,8 @@ jobs:
           fetch-depth: 0
           # Safe because the `authorize` job above gates on the PR AUTHOR being in AUTHORIZED_USERS:
           # external authors skip at the gate, so only trusted authors' code is ever checked out here.
-          # Needed because authorized maintainers routinely open PRs from their own forks, and
-          # checkout@v7 otherwise refuses fork-PR checkout in pull_request_target.
+          # Kept for workflow_dispatch, which a maintainer can point at a fork PR; checkout@v7
+          # otherwise refuses fork-PR checkout.
           allow-unsafe-pr-checkout: true
 
       - name: Compute diff
